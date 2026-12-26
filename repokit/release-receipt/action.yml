@@ -1,5 +1,5 @@
-# The source of consolelabs/releases/repokit/release-receipt. It tells and never blocks,
-# but for one thing: a key or a password in a package. It never checks out the pull request.
+# The source of consolelabs/releases/repokit/release-receipt. It stops for
+# a key or a password in a package, and for a rule of the repo. It never checks out the pull request.
 name: Repokit release receipt
 description: Writes one comment on a release pull request that says what the release costs and holds.
 inputs:
@@ -26,5 +26,5 @@ runs:
         [ -f "$run" ] || run="$GITHUB_ACTION_PATH/../run"
         rc=0
         sh "$run" --or-pass ci release-receipt || rc=$?
-        # 1 is a key in the package. Anything else, an older version too, is no reason to stop.
+        # 1 is a key in the package, or a rule that does not hold. Anything else, an older version too, is no reason to stop.
         [ "$rc" != 1 ]

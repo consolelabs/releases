@@ -7,12 +7,12 @@
 set -u
 miss=$1
 shift
-version=0.21.0
+version=0.22.0
 case "$(uname -s)_$(uname -m)" in
-Darwin_arm64) os=darwin_arm64 sum=sha256:84a63198c2ae078969057bfbd9669a6da67a3378784dd1d59df15d78e190e8b8 ;;
-Darwin_x86_64) os=darwin_amd64 sum=sha256:cf1c280c40f7dacb8b95db7288bbceae4bab6abed02ccdc10fcc16ade43c9d29 ;;
-Linux_x86_64) os=linux_amd64 sum=sha256:c94089a3c493ad69aaa3a7c7241f4b67f2e1228b15b3d53e486e56f939144112 ;;
-Linux_aarch64 | Linux_arm64) os=linux_arm64 sum=sha256:88bbca569a03b4e451e444ddcc3a43bf8325bbac8a9f0c96e75a3562eafc5155 ;;
+Darwin_arm64) os=darwin_arm64 sum=sha256:31dc8e7f8602baf42f0abc8c4229cd689c2c5945f8ec9ede2cef0aaf1035f324 ;;
+Darwin_x86_64) os=darwin_amd64 sum=sha256:353ac9a9e0a22521cd2f038ccdd21d51a1fbf58eae9fed91a93657596b0e8d1a ;;
+Linux_x86_64) os=linux_amd64 sum=sha256:1fd9c3dca894596c86ee5042a66195519366445992ae3a4e592bcc617eea7906 ;;
+Linux_aarch64 | Linux_arm64) os=linux_arm64 sum=sha256:8476c44214a1aacca420bb04ef1d21c266baf4d7330c36b3ae660caf2d1f9523 ;;
 *) os='' sum=none ;;
 esac
 all=" $* "
