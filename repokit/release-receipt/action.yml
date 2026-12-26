@@ -1,0 +1,30 @@
+# The source of consolelabs/releases/repokit/release-receipt. It tells and never blocks,
+# but for one thing: a key or a password in a package. It never checks out the pull request.
+name: Repokit release receipt
+description: Writes one comment on a release pull request that says what the release costs and holds.
+inputs:
+  version:
+    description: The output release_version of pr-checks.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Check out the base branch
+      continue-on-error: true
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        ref: ${{ github.sha }}
+        path: base
+        persist-credentials: false
+    - name: Write the release receipt
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_VERSION: ${{ inputs.version }}
+      run: |
+        run=base/.repokit/run
+        [ -f "$run" ] || run="$GITHUB_ACTION_PATH/../run"
+        rc=0
+        sh "$run" --or-pass ci release-receipt || rc=$?
+        # 1 is a key in the package. Anything else, an older version too, is no reason to stop.
+        [ "$rc" != 1 ]

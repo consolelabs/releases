@@ -1,0 +1,34 @@
+# Repokit checks each pull request. This file comes from the base branch, and no file of
+# the pull request runs here. Never add a secret, a write scope or a step that runs head/.
+name: repokit
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+concurrency:
+  group: repokit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  pr-checks:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      release_version: ${{ steps.checks.outputs.release_version }}
+    steps:
+      - id: checks
+        uses: consolelabs/releases/repokit/pr-checks@ACTION_SHA # VERSION
+  release-receipt: # the only write scope; it never checks out the pull request
+    needs: pr-checks
+    if: ${{ !cancelled() && needs.pr-checks.outputs.release_version != '' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: consolelabs/releases/repokit/release-receipt@ACTION_SHA # VERSION
+        with:
+          version: ${{ needs.pr-checks.outputs.release_version }}

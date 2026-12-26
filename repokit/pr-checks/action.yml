@@ -1,0 +1,82 @@
+# The source of consolelabs/releases/repokit/pr-checks. It has no logic: two checkouts
+# and a call. It must run on pull_request_target. head/ is data: no step runs a file of it.
+name: Repokit pull request checks
+description: Judges a pull request with the settings and scripts of its base branch.
+inputs:
+  older-name:
+    description: A second name for the result, as a commit status. The job then needs statuses write.
+    default: ""
+outputs:
+  release_version:
+    description: The version that this pull request releases, or empty.
+    value: ${{ steps.checks.outputs.release_version }}
+runs:
+  using: composite
+  steps:
+    - name: Set the older name to pending
+      # First, so that an older green does not stand while this run looks again.
+      if: inputs.older-name != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NAME: ${{ inputs.older-name }}
+        STATUS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+          curl -fsS --retry 5 --retry-connrefused --max-time 20 -o /dev/null -K - -H "Accept: application/vnd.github+json" \
+            -d "{\"state\":\"pending\",\"context\":\"$NAME\",\"description\":\"pr-checks: pending\",\"target_url\":\"$RUN_URL\"}" "$STATUS_URL"
+    - name: Check out the base branch, the settings that count
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        ref: ${{ github.sha }}
+        path: base
+        persist-credentials: false
+    - name: Drop a partial head checkout
+      # A runner that keeps its workspace can hold a head/ without its full history,
+      # and git without credentials cannot fetch the rest.
+      shell: bash
+      run: |
+        if [ -d head/.git ] && git -C head config --get-regexp '^(extensions\.partialclone|remote\..*\.promisor)$' >/dev/null 2>&1; then
+          rm -rf head
+        fi
+    - name: Check out the pull request as data
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        path: head
+        fetch-depth: 0
+        persist-credentials: false
+        # A fork is read in a public repo only, and only as data.
+        allow-unsafe-pr-checkout: ${{ github.event.repository.private == false }}
+    - name: Check the pull request
+      id: checks
+      shell: bash
+      # The version that the base branch names, else the one of this action. Only the
+      # program writes the file at its end, so an empty launcher is red and not green.
+      run: |
+        run=base/.repokit/run
+        [ -f "$run" ] || run="$GITHUB_ACTION_PATH/../run"
+        ended=$(mktemp)
+        trap 'rm -f "$ended"' EXIT
+        REPOKIT_ENDED="$ended" sh "$run" --or-stop ci pr-checks
+        if [ ! -s "$ended" ]; then
+          echo "Repokit did not run to its end, so nothing was checked. Fix: write .repokit/run again with repokit sync --thin" >&2
+          exit 1
+        fi
+    - name: Report the result under the older name
+      # Keep this step last. job.status is not the result of an action.
+      if: ${{ !cancelled() && inputs.older-name != '' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NAME: ${{ inputs.older-name }}
+        RESULT: ${{ github.action_status }}
+        STATUS_URL: ${{ github.api_url }}/repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        STATE=failure
+        if [ "$RESULT" = success ]; then STATE=success; fi
+        printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" |
+          curl -fsS --retry 5 --retry-connrefused --max-time 20 -o /dev/null -K - -H "Accept: application/vnd.github+json" \
+            -d "{\"state\":\"$STATE\",\"context\":\"$NAME\",\"description\":\"pr-checks: $STATE\",\"target_url\":\"$RUN_URL\"}" "$STATUS_URL"
