@@ -1,0 +1,162 @@
+# The source of consolelabs/releases/repokit/doc-sync. "repokit ci action" puts the steps
+# of the long repokit-docs.yml below, without the one that installs Repokit.
+name: Repokit doc sync
+description: Keeps the living docs and the roadmap in step with the code, in one pull request.
+inputs:
+  agent:
+    description: The command that starts your agent on the doc-sync skill, or empty.
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Check out the default branch
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        ref: ${{ github.event.repository.default_branch }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Put Repokit on the PATH
+      shell: bash
+      run: |
+        run="$GITHUB_WORKSPACE/.repokit/run"
+        [ -f "$run" ] || run="$GITHUB_ACTION_PATH/../run"
+        mkdir -p "$RUNNER_TEMP/bin"
+        printf '#!/bin/sh\nexec sh "%s" --or-stop "$@"\n' "$run" > "$RUNNER_TEMP/bin/repokit"
+        chmod +x "$RUNNER_TEMP/bin/repokit"
+        echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+        # The download comes here, so that a later step reads only the words of its command.
+        if [ -f kit.toml ]; then "$RUNNER_TEMP/bin/repokit" doc --help >/dev/null; fi
+    - name: Open sync branch
+      id: branch
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash -e {0}
+      run: |
+        # The checkout keeps no credential. The token reaches git through its
+        # env config, never argv or .git/config, in this step and the push only.
+        export GIT_CONFIG_COUNT=1
+        export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader"
+        export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+        heads="$(git ls-remote --heads origin chore/doc-sync)"
+        remote_sha="$(printf '%s' "$heads" | cut -f1)"
+        if [ -n "$remote_sha" ]; then
+            git fetch -q origin chore/doc-sync:chore/doc-sync
+        fi
+        echo "remote_sha=$remote_sha" >> "$GITHUB_OUTPUT"
+    - name: Sync roadmap rows with issue state
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ github.token }}
+      shell: bash -e {0}
+      run: |
+        if [ ! -f kit.toml ] || ! grep -q '^roadmap *=' kit.toml 2>/dev/null; then
+            echo "no roadmap in kit.toml [docs.engine]: nothing to reconcile"
+            exit 0
+        fi
+        command -v repokit >/dev/null 2>&1 || { echo "repokit is not on the PATH of this runner" >&2; exit 1; }
+        repokit doc sync-roadmap --write
+    - name: Run doc precheck
+      id: precheck
+      if: github.event_name != 'issues'
+      shell: bash -e {0}
+      run: |
+        if [ ! -f kit.toml ]; then
+            echo "no kit.toml: nothing to precheck"
+            echo "wake=false" >> "$GITHUB_OUTPUT"
+            exit 0
+        fi
+        command -v repokit >/dev/null 2>&1 || { echo "repokit is not on the PATH of this runner" >&2; exit 1; }
+        set +e
+        repokit doc precheck --manifest "$RUNNER_TEMP/doc-manifest.json" 2> "$RUNNER_TEMP/doc-precheck.err"
+        rc=$?
+        set -e
+        err="$(< "$RUNNER_TEMP/doc-precheck.err")"
+        # The doc engine is opt-in: a repo without its table has nothing to
+        # precheck. repokit reads the TOML, so any other exit 2 (a broken
+        # kit.toml, a missing state file) stays red.
+        if [ "$rc" = 2 ] && [[ "$err" == "repokit: doc precheck: no [docs.engine] table in kit.toml"* ]]; then
+            echo "::notice::no [docs.engine] table in kit.toml: nothing to precheck; to turn the doc engine on, run repokit doc stamp --init"
+            echo "wake=false" >> "$GITHUB_OUTPUT"
+            exit 0
+        fi
+        if [ -n "$err" ]; then printf '%s\n' "$err" >&2; fi
+        case "$rc" in
+          0) echo "wake=true" >> "$GITHUB_OUTPUT" ;;
+          1) echo "wake=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+          *) echo "doc precheck failed (exit $rc)" >&2; exit "$rc" ;;
+        esac
+    - name: Run the doc-sync skill
+      if: steps.precheck.outputs.wake == 'true'
+      env:
+        DOC_SYNC_RUN: ${{ inputs.agent }}
+      shell: bash -e {0}
+      run: |
+        if [ -z "$DOC_SYNC_RUN" ]; then
+            echo "::warning::the doc precheck woke and REPOKIT_DOC_SYNC_RUN is not set: no agent started"
+            exit 0
+        fi
+        DOC_MANIFEST="$RUNNER_TEMP/doc-manifest.json" bash -c "$DOC_SYNC_RUN"
+    - name: Commit on chore/doc-sync
+      id: commit
+      env:
+        REMOTE_SHA: ${{ steps.branch.outputs.remote_sha }}
+      shell: bash -e {0}
+      run: |
+        git config user.name "repokit-docs"
+        git config user.email "repokit-docs@users.noreply.github.com"
+        if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git commit -q -m "docs: sync roadmap with issue state"
+            sha="$(git rev-parse HEAD)"
+            if git rev-parse -q --verify refs/heads/chore/doc-sync >/dev/null; then
+                git switch -q chore/doc-sync
+                git merge --no-edit -q "$sha"
+            else
+                git switch -q -c chore/doc-sync "$sha"
+            fi
+        fi
+        push=false
+        if git rev-parse -q --verify refs/heads/chore/doc-sync >/dev/null; then
+            local_sha="$(git rev-parse refs/heads/chore/doc-sync)"
+            if [ "$local_sha" != "$REMOTE_SHA" ]; then push=true; fi
+        fi
+        echo "push=$push" >> "$GITHUB_OUTPUT"
+    - name: Push chore/doc-sync
+      if: steps.commit.outputs.push == 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash -e {0}
+      run: |
+        export GIT_CONFIG_COUNT=1
+        export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL:-https://github.com}/.extraheader"
+        export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+        git push origin chore/doc-sync
+    - name: Open or update the doc-sync PR
+      if: steps.commit.outputs.push == 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        BASE_BRANCH: ${{ github.event.repository.default_branch }}
+      shell: bash -e {0}
+      run: |
+        command -v jq >/dev/null 2>&1 || { echo "jq is not on the PATH of this runner" >&2; exit 1; }
+        api="${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY"
+        hdr="$(mktemp "${RUNNER_TEMP:-/tmp}/doc-sync-auth.XXXXXX")"
+        chmod 600 "$hdr"
+        trap 'rm -f "$hdr"' EXIT
+        printf 'Authorization: Bearer %s\n' "$GH_TOKEN" > "$hdr"
+        auth=(-H "@$hdr" -H "Accept: application/vnd.github+json")
+        listed="$(curl -fsS "${auth[@]}" -G "$api/pulls" \
+            --data-urlencode "state=open" \
+            --data-urlencode "head=${GITHUB_REPOSITORY%%/*}:chore/doc-sync" \
+            --data-urlencode "per_page=1")"
+        open="$(printf '%s' "$listed" | jq 'length')"
+        if [ "$open" = "0" ]; then
+            body=$'Synced by repokit-docs: roadmap rows and living docs.\n\nno-proof: docs only, the doc-check gate verifies the result\nno-board-row: scheduled doc sync, no board row'
+            jq -n --arg base "$BASE_BRANCH" --arg body "$body" \
+                '{title: "docs: sync living docs with the code", head: "chore/doc-sync", base: $base, body: $body}' \
+                > "$RUNNER_TEMP/doc-sync-pr.json"
+            curl -fsS "${auth[@]}" -X POST -d @"$RUNNER_TEMP/doc-sync-pr.json" "$api/pulls" >/dev/null
+            echo "opened the chore/doc-sync PR"
+        else
+            echo "the open chore/doc-sync PR is updated by the push"
+        fi

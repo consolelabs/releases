@@ -23,7 +23,7 @@ jobs:
     needs: pr-checks
     if: ${{ !cancelled() && needs.pr-checks.outputs.release_version != '' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: [self-hosted, pr-light]
-    timeout-minutes: 10
+    timeout-minutes: 70 # it waits up to 60 for the other jobs, as long as a test job may take
     permissions:
       actions: read
       contents: read

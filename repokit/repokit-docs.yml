@@ -1,0 +1,30 @@
+# Calls one action of Repokit. It runs the default branch and no file of a pull request.
+name: repokit-docs
+
+on:
+  issues:
+    types: [closed, reopened]
+  schedule:
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Run before a release: the release waits for the sync PR"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: repokit-docs
+  cancel-in-progress: false
+
+jobs:
+  doc-sync:
+    runs-on: [self-hosted, pr-shared]
+    steps:
+      - uses: consolelabs/releases/repokit/doc-sync@ACTION_SHA # VERSION
+        with:
+          agent: ${{ vars.REPOKIT_DOC_SYNC_RUN }}
