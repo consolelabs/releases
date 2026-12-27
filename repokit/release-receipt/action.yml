@@ -10,6 +10,7 @@ runs:
   using: composite
   steps:
     - name: Check out the base branch
+      id: base
       continue-on-error: true
       uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       with:
@@ -19,9 +20,15 @@ runs:
     - name: Write the release receipt
       shell: bash
       env:
+        BASE: ${{ steps.base.outcome }}
         GH_TOKEN: ${{ github.token }}
         RELEASE_VERSION: ${{ inputs.version }}
       run: |
+        # A checkout that failed read no rule, and an older base/ of this runner does not count.
+        if [ "$BASE" != success ]; then
+          echo "release-receipt: the base branch was not checked out. Start this job again."
+          exit 1
+        fi
         run=base/.repokit/run
         [ -f "$run" ] || run="$GITHUB_ACTION_PATH/../run"
         rc=0

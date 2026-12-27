@@ -1,0 +1,36 @@
+# The source of consolelabs/releases/repokit/release-card. It writes the card of the
+# release receipt again. It never checks out the pull request, and it is no check of it.
+name: Repokit release card
+description: Updates the comment with the release receipt when a workflow of the pull request has ended.
+runs:
+  using: composite
+  steps:
+    - name: Check out the default branch
+      id: base
+      continue-on-error: true
+      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      with:
+        ref: ${{ github.sha }}
+        path: base
+        # The changelog needs the commits of the pull request. No file of it is checked out.
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Update the release receipt
+      shell: bash
+      env:
+        BASE: ${{ steps.base.outcome }}
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        # A checkout that failed read no rule, and an older base/ of this runner does not count.
+        if [ "$BASE" != success ]; then
+          echo "release-card: the base branch was not checked out. Start this job again."
+          exit 1
+        fi
+        run=base/.repokit/run
+        [ -f "$run" ] || run="$GITHUB_ACTION_PATH/../run"
+        rc=0
+        sh "$run" --or-pass ci release-card || rc=$?
+        # 1 is a key in the package. A rule turns release-receipt red, not this.
+        [ "$rc" != 1 ]
