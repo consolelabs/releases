@@ -1,4 +1,4 @@
 # releases
 Public binary release mirror for Console Labs tools
 
-`repokit/` holds two GitHub actions, `pr-checks` and `release-receipt`, that a repo with Repokit calls. The files come from the release `repokit-v0.22.0` and nobody edits them here.
+`repokit/` holds what a repo with Repokit calls: the GitHub actions, the short workflow files, and `channel.txt`, the signed list that says which version runs. The files come from the newest `repokit-v*` release, and nobody edits them here. In `channel.txt` a line is only added, by `repokit channel`, never changed or removed.
