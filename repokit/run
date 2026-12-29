@@ -7,17 +7,17 @@
 set -u
 miss=$1
 shift
-version=0.24.0
+version=0.25.0
 # That program reads kit.toml of this repo, and starts the version that the repo follows.
 # When none of them may run, it starts this file again and says why.
 none=${REPOKIT_NO_ENGINE-}
 unset REPOKIT_NO_ENGINE
 export REPOKIT_RUN="$0" REPOKIT_STARTED=''
 case "$(uname -s)_$(uname -m)" in
-Darwin_arm64) os=darwin_arm64 sum=sha256:025132b1ad39845dac5df805f7dc9c7eb59182946c37c6a3b0cdf5bc4dc29a06 ;;
-Darwin_x86_64) os=darwin_amd64 sum=sha256:f22fd046675d419b04101b57861786d9d9ca443061798d4b66e0d161525d3e12 ;;
-Linux_x86_64) os=linux_amd64 sum=sha256:9d853087d159e3cf0b9e2aad44f75e609fc4aa4358c00f262d5f773d0fa8399e ;;
-Linux_aarch64 | Linux_arm64) os=linux_arm64 sum=sha256:0eb9742b233a53b0df121de56f911bfc9e5265eb4084c8c4f6e4146340733dc5 ;;
+Darwin_arm64) os=darwin_arm64 sum=sha256:f7e313ab257b4d5987f93d2cf92016993b772ca7167410e734e8d661db9dc90b ;;
+Darwin_x86_64) os=darwin_amd64 sum=sha256:71d778e0b3ace2c6d21c82ab70420fd71c3c6a2d0257f223fc78dccc09af12fc ;;
+Linux_x86_64) os=linux_amd64 sum=sha256:110ef82ff2a1857fdc6c7ca98bb722478f46a6729d02b50c96171c6bde620e87 ;;
+Linux_aarch64 | Linux_arm64) os=linux_arm64 sum=sha256:81487b2e2191dea5ecc30d33ea4ab5616538a758bde7eee4e41d84b01f63a3be ;;
 *) os='' sum=none ;;
 esac
 all=" $* "
@@ -32,15 +32,35 @@ fetch() { # download, compare, and only then give it its name
     [ -z "$none" ] && [ -n "$os" ] && [ ! -d "$bin" ] && mkdir -p "$dir" 2>/dev/null && tmp=$(mktemp "$dir/new.XXXXXX" 2>/dev/null) || return 1
     REPOKIT_STARTED=$(date +%s) # what is left of a minute is for the version of the channel
     url=https://github.com/consolelabs/releases/releases/download/repokit-v$version/repokit_${version}_$os.tar.gz
-    # 50 seconds: an agent that waits 60 for its guard lets the command through after that.
-    # No retry: ~/.curlrc may ask for some, and each one starts the 50 seconds again.
-    curl -fsSL --retry 0 --connect-timeout 3 --max-time 50 --url "${REPOKIT_MIRROR:-$url}" 2>/dev/null | tar -xzOf - repokit >"$tmp" 2>/dev/null
-    if known "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$bin"; then return 0; fi
-    rm -f "$tmp"
+    # All tries end in 50 seconds: an agent that waits 60 for its guard lets the command
+    # through after that. In CI, unless an agent waits, they end in 150. A line that is
+    # silent for 15 seconds is given up. ~/.curlrc may ask for more tries: --retry 0.
+    end=$((REPOKIT_STARTED + 50)) try=0 ci=''
+    [ -n "$agent" ] || [ -z "${GITHUB_ACTIONS-}${CI-}" ] || { end=$((REPOKIT_STARTED + 150)) ci=yes; }
+    while try=$((try + 1)) left=$((end - $(date +%s))) && [ "$try" -le 3 ] && [ "$left" -gt 0 ]; do
+        curl -fsSL --retry 0 --connect-timeout 3 --speed-limit 1 --speed-time 15 --max-time "$left" -o "$tmp.gz" --url "${REPOKIT_MIRROR:-$url}" 2>/dev/null
+        code=$?
+        if [ "$code" -eq 0 ]; then
+            # It came whole. With a wrong checksum it is never asked for again.
+            tar -xzOf "$tmp.gz" repokit >"$tmp" 2>/dev/null
+            rm -f "$tmp.gz"
+            known "$tmp" && chmod 755 "$tmp" && mv -f "$tmp" "$bin" && return 0
+            break
+        fi
+        # In CI any failure can pass. Elsewhere somebody waits, so only a download that began is worth it.
+        case "$ci$code" in
+        yes37 | yes127) break ;;
+        yes* | 18 | 22 | 35 | 52 | 56 | 92) ;;
+        *) [ "$code" = 28 ] && [ -s "$tmp.gz" ] || break ;;
+        esac
+        [ "$try" -eq 3 ] || sleep "$try"
+    done
+    rm -f "$tmp" "$tmp.gz"
     return 1
 }
 # Antigravity reads every exit but 0 as a yes, so the no of its guard is one line of JSON.
-strict=''
+strict='' agent=''
+case "${1-} ${2-}" in 'agent '* | 'agent-'* | 'script '*agent-guard.sh | 'script '*agent-lessons.sh) agent=yes ;; esac # an agent waits for its hook
 case "${1-} ${2-}" in 'agent guard' | 'agent-guard '* | 'script '*agent-guard.sh)
     case "$all" in *' --agent antigravity '* | *' --agent=antigravity '*) strict=yes ;; esac ;;
 esac
