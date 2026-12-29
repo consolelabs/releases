@@ -7,7 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: repokit-${{ github.event.pull_request.number || github.ref }}
+  # A run of a draft checks nothing, so it never stops the run of a ready pull request.
+  group: repokit-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.draft && 'draft' || 'ready' }}
   cancel-in-progress: true
 jobs:
   pr-checks:
